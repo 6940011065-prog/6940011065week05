@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="th">
+<head><meta charset="UTF-8"><title>ระบบจัดการนักศึกษา</title></head>
+<body>
+  <h1 id="formTitle">ระบบจัดการนักศึกษา</h1>
+ 
+  <!-- ฟอร์มเพิ่ม/แก้ไข -->
+  <input type="hidden" id="editId">
+  <input id="student_id" placeholder="รหัสนักศึกษา">
+  <input id="full_name"  placeholder="ชื่อ-สกุล">
+  <select id="gender">
+    <option value="ชาย">ชาย</option>
+    <option value="หญิง">หญิง</option>
+  </select>
+  <!-- dropdown สาขา จะถูกเติมจากฐานข้อมูลด้วย JavaScript -->
+  <select id="major_id"><option value="">— เลือกสาขา —</option></select>
+  <button onclick="saveStudent()">บันทึก</button>
+  <button class="ghost" onclick="resetForm()">ล้างฟอร์ม</button>
+  <p id="status"></p>
+ <!-- ตารางแสดงรายชื่อนักศึกษา -->
+  <table>
+    <thead>
+      <tr><th>รหัส</th><th>ชื่อ-สกุล</th><th>เพศ</th>
+          <th>สาขา</th><th>จัดการ</th></tr>
+ </thead>
+    <tbody id="tbody"></tbody>   <!-- JavaScript จะเติมแถวที่นี่ -->
+  </table>
+<style>
+  body { font-family: Tahoma, sans-serif; background:#f1f8f5;
+         color:#1c2e29; padding:32px; max-width:860px; margin:auto; }
+  h1 { color:#0a5340; }
+  input, select { padding:10px; margin:6px 0; border:1px solid #d5e2dc;
+                  border-radius:8px; }
+  button { padding:10px 18px; color:#fff; background:#0e6e54;
+           border:none; border-radius:8px; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; margin-top:16px; }
+  th,td { text-align:left; padding:9px; border-bottom:1px solid #eef3f0; }
+  th { background:#f6fbf8; color:#0a5340; }
+</style>
+<!-- (1) ดึงไลบรารี supabase-js จาก CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  // (2) ค่าจาก Supabase: ปุ่ม Connect หรือ Settings > API Keys
+  //     URL ต้องลงท้ายแค่ .supabase.co (ห้ามมี /rest/v1/)
+  const SUPABASE_URL = "https://ryhbvimfwffndialjwsa.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_ll0NHjIio-FdbChn75t7Vg_JKvYMiv4";
+  const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+ 
+  const $ = (id) => document.getElementById(id);  // ตัวช่วยสั้น ๆ
+function setStatus(msg, ok = true) {
+ $("status").textContent = msg;
+ $("status").style.color = ok ? "green" : "red";
+}
+
+// ====== READ: โหลดสาขาไปใส่ dropdown (ความสัมพันธ์ FK) ======
+  async function loadMajors() {
+    const { data, error } = await db.from("majors").select("major_id, major_name").order("major_id");
+    if (error) { setStatus("โหลดสาขาไม่ได้: " + error.message, false); return; }
+    const sel = $("major_id");
+    sel.innerHTML = '<option value="">— เลือกสาขา —</option>' +
+      data.map(m => `<option value="${m.major_id}">${m.major_name}</option>`).join("");
+  }
+
+// ====== READ: โหลดนักศึกษาพร้อมชื่อสาขา (JOIN ผ่าน FK) ======
+  async function loadStudents() {
+    const { data, error } = await db
+      .from("students")
+      .select("student_id, full_name, gender, major_id, majors(major_name)")
+      .order("student_id");
+    const tbody = $("tbody");
+    if (error) { tbody.innerHTML = `<tr><td colspan="5" class="muted">อ่านข้อมูลไม่ได้: ${error.message}</td></tr>`; return; }
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" class="muted">ยังไม่มีข้อมูล</td></tr>'; return; }
+    tbody.innerHTML = data.map(s => `
+      <tr>
+        <td>${s.student_id}</td>
+        <td>${s.full_name}</td>
+        <td>${s.gender ?? ""}</td>
+        <td>${s.majors ? s.majors.major_name : "-"}</td>
+        <td>
+   <button class="mini ghost" onclick="editStudent('${s.student_id}')">แก้ไข</button>
+          <button class="mini del"   onclick="deleteStudent('${s.student_id}')">ลบ</button>
+        </td>
+      </tr>`).join("");
+  }
+// ====== INSERT / UPDATE ======
+  async function saveStudent() {
+    const editId = $("editId").value;
+    const record = {
+      student_id: $("student_id").value.trim(),
+      full_name:  $("full_name").value.trim(),
+      gender:     $("gender").value,
+      major_id:   $("major_id").value || null
+    };
+    if (!record.student_id || !record.full_name) { setStatus("กรุณากรอกรหัสและชื่อให้ครบ", false); return; }
+
+    let error;
+    if (editId) {
+      ({ error } = await db.from("students").update(record).eq("student_id", editId));
+    } else {
+      ({ error } = await db.from("students").insert(record));
+    }
+    if (error) { setStatus("ผิดพลาด: " + error.message, false); return; }
+    setStatus(editId ? "แก้ไขข้อมูลแล้ว ✓" : "เพิ่มข้อมูลแล้ว ✓");
+    resetForm();
+    loadStudents();
+  }
+// ====== เตรียมฟอร์มสำหรับแก้ไข ======
+  async function editStudent(id) {
+    const { data, error } = await db.from("students").select("*").eq("student_id", id).single();
+    if (error) { setStatus("ไม่พบข้อมูล: " + error.message, false); return; }
+    $("editId").value = data.student_id;
+    $("student_id").value = data.student_id;
+    $("student_id").disabled = true;         // ไม่ให้แก้คีย์หลัก
+    $("full_name").value = data.full_name;
+    $("gender").value = data.gender ?? "ชาย";
+    $("major_id").value = data.major_id ?? "";
+    $("formTitle").textContent = "แก้ไขนักศึกษา (รหัส " + data.student_id + ")";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+ 
+function resetForm() {
+  $('editId').value = '';  $('student_id').disabled = false;
+  $('student_id').value=''; $('full_name').value='';
+  $('major_id').value='';
+}
+// ====== DELETE ======
+async function deleteStudent(id) {
+  if (!confirm('ยืนยันลบรหัส ' + id + ' ?')) return;
+  const { error } = await db.from('students')
+    .delete().eq('student_id', id);
+  if (error) { alert('ลบไม่ได้: ' + error.message); return; }
+  loadStudents();
+}
+// เริ่มต้น
+loadMajors();
+loadStudents();
+
+
+</script>
+
+</body>
+</html>
+
+
+
